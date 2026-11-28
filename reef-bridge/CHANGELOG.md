@@ -1,5 +1,11 @@
 # Reef Bridge Changelog
 
+## 0.15.0
+
+- Gemeinsamer Aquarium-Editor 0.29.0 mit Designsprache 0.2.0 für HA und Bridge.
+- Hell-/Dunkelmodus und einheitliche Installer-Gestaltung. Keine neuen Lampenbefehle.
+
+
 ## [0.14.2] - 2026-11-18
 
 - Kompatibilität mit AiPai Studio 0.28.5: Die automatische Home-Assistant-Erkennung verwendet keine versionsabhängige Zeroconf-Typklasse mehr.

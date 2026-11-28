@@ -1,0 +1,6 @@
+{
+  "version": "0.2.0",
+  "panels": [
+    "custom_components/aipai_light/panel/reef-studio.js"
+  ]
+}

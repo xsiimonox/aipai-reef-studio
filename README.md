@@ -24,7 +24,7 @@ Lampen direkt im lokalen Netzwerk über ihre HTTP-Schnittstelle.
 
 **[AIPAI Reef Bridge für ESP32](reef-bridge/README.md)** – experimentelle Standalone-Firmware mit demselben AiPai-Studio-Editor, Bibliotheken und Gruppen für bis zu zwölf Lampen (für schnelle Gruppen-Vorschauen bis acht empfohlen). Für 30+ Lampen werden mehrere Bridges empfohlen. USB-/Browser-Installer für macOS und Windows sowie optionale Home-Assistant-Anbindung mit lokalem Fallback. Beide Varianten verwenden eine gemeinsame Oberfläche; CI prüft zusammengehörige Versionen. Bibliotheksdaten zwischen HA und Bridge werden nicht automatisch abgeglichen.
 
-Reef Bridge 0.14.2 wird von AiPai Studio 0.28.5 im selben Netz automatisch erkannt und als Home-Assistant-Gerät inklusive Direktlink zum Bridge-Webinterface angeboten.
+Reef Bridge 0.15.0 wird von AiPai Studio 0.29.0 im selben Netz automatisch erkannt und als Home-Assistant-Gerät inklusive Direktlink zum Bridge-Webinterface angeboten.
 
 Eine konkrete Planung für 1–36 Lampen steht unter [Reef Bridge: Größe und Skalierung](docs/reef-bridge-scaling.md).
 
@@ -124,3 +124,7 @@ MIT. Die ursprünglichen Copyright-Hinweise in [LICENSE](LICENSE) bleiben Teil d
 
 Fehlerberichte und Funktionswünsche bitte über das
 [GitHub-Repository](https://github.com/xsiimonox/aipai-reef-studio) einreichen.
+
+## Aquarium Design 0.29.0
+
+Diese Version verwendet die gemeinsame Aquarium-Designsprache 0.2.0 mit Hell-/Dunkelmodus, türkisem Akzent, einheitlichen Karten und mindestens 44 Pixel hohen Standardbedienelementen. Die Gestaltung ist im Paket enthalten; kein Zugriff auf eine zentrale Website ist erforderlich. Vorhandene Gerätefunktionen und Freigabegrenzen gelten weiter. Nach dem Update Home Assistant vollständig neu starten und die Ansicht neu laden. ESP-Oberflächen benötigen die zugehörige neue Firmware; ein HA-Update flasht keinen ESP automatisch.

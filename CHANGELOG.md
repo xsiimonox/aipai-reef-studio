@@ -1,5 +1,12 @@
 # Changelog
 
+## [0.29.0] - 2026-11-28
+
+- Gemeinsame Aquarium-Designsprache 0.2.0: Türkis, einheitliche Karten, Typografie, Bedienelemente und Tastaturfokus.
+- Hell-/Dunkelmodus folgt Home Assistant beziehungsweise dem Browser in eigenständigen Ansichten.
+- Gerätefunktionen, Eingabeentwürfe und vorhandene Funktionssperren bleiben erhalten.
+
+
 Alle nennenswerten Änderungen dieses Projekts werden hier dokumentiert.
 
 ## [0.28.5] - 2026-11-18

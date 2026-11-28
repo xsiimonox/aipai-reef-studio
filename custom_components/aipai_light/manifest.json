@@ -21,6 +21,8 @@
   "requirements": [
     "paho-mqtt>=1.6.1"
   ],
-  "version": "0.28.5",
-  "zeroconf": ["_aipai-reefbridge._tcp.local."]
+  "version": "0.29.0",
+  "zeroconf": [
+    "_aipai-reefbridge._tcp.local."
+  ]
 }
