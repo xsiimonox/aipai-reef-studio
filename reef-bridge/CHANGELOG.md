@@ -1,5 +1,9 @@
 # Reef Bridge Changelog
 
+## 0.15.2
+
+- Gemeinsamer Editor 0.30.1 (Akklimatisierungskurve, in der Bridge nicht aktiv). Keine neuen Lampenbefehle.
+
 ## 0.15.1
 
 - Gemeinsamer Editor 0.30.0. Die neue Akklimatisierung aus Home Assistant wird in der Bridge ausgeblendet, weil die Bridge sie nicht ausführt. Keine neuen Lampenbefehle.

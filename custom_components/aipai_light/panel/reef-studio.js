@@ -1,5 +1,5 @@
 const COLORS = ["#dbefff", "#62bcff", "#ff818a", "#63ddb5", "#838dff", "#ce94ff", "#a983ef", "#ffd18b"];
-const REEF_STUDIO_VERSION = "0.30.0";
+const REEF_STUDIO_VERSION = "0.30.1";
 const escape = value => String(value ?? "").replace(/[&<>"']/g, char =>
   ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" })[char]);
 const clock = minute => [Math.floor(minute / 60), minute % 60].map(n => String(n).padStart(2, "0")).join(":");
@@ -346,7 +346,7 @@ class ReefStudioPanel extends HTMLElement {
           <button id="curve-preview" data-curve-preview>Uhrzeit am Licht ansehen</button></div>
         <p class="muted" style="font-size:.78rem;margin-top:10px">Uhrzeit im Verlauf wählen und für 1–60 Minuten am Licht ansehen. Anschließend endet die Vorschau automatisch.</p>
         <div class="legend">${light.labels.map((label, index) =>
-          `<span><i class="dot" style="--c:${COLORS[index]}"></i>${escape(label)}</span>`).join("")}</div>
+          `<span><i class="dot" style="--c:${COLORS[index]}"></i>${escape(label)}</span>`).join("")}</div><small id="acclim-legend" style="display:block;margin-top:8px"></small>
       </section><section class="panel"><div class="row spread"><h2>Kanalpegel</h2><span id="online" class="pill"></span></div>
         <div id="live"></div><div id="control" class="actions"></div>
       </section></div>
@@ -387,8 +387,11 @@ class ReefStudioPanel extends HTMLElement {
         this.status("Für diese Uhrzeit ist noch kein Tagesverlauf vorhanden.");
         return;
       }
+      // Show the lamp as it really runs today while acclimating.
+      const acclim = this.light.acclimation;
+      const pct = acclim && !acclim.mixed && !acclim.cancelled && sourceProgram === activeProgram ? acclim.percent : 100;
       this.send("preview", {
-        levels: interpolate(sorted(source), this.preview ?? this.light.minute),
+        levels: interpolate(sorted(source), this.preview ?? this.light.minute).map(level => Math.round(level * pct / 100)),
         preview_seconds: this.curvePreviewMinutes * 60,
       });
     };
@@ -430,7 +433,14 @@ class ReefStudioPanel extends HTMLElement {
     this.$.querySelector("#curve-title").textContent = draft ? "Programm-Vorschau" : program ? program.name : "Kurve in der Lampe";
     this.$.querySelector("#preview").value = preview;
     this.$.querySelector("#preview-time").textContent = clock(preview);
-    this.draw(points, light.minute, preview);
+    // While acclimating, the lamp runs a scaled copy of the active program.
+    // Draw that copy too, so the chart shows where the lamp really is.
+    const acclim = light.acclimation;
+    const acclimPct = acclim && !acclim.mixed && !acclim.cancelled && acclim.percent < 100 &&
+      (!draft || this.itemId === light.program) ? acclim.percent : null;
+    this.draw(points, light.minute, preview, acclimPct);
+    const acclimLegend = this.$.querySelector("#acclim-legend");
+    if (acclimLegend) acclimLegend.textContent = acclimPct ? `Durchgezogen: tatsächlich an der Lampe (${acclimPct} % durch Akklimatisierung) · gestrichelt: Programm 100 %` : "";
     const temperature = light.temperature;
     const temperatureText = typeof temperature === "number" && Number.isFinite(temperature) ?
       ` · ${temperature.toFixed(1)} °C` : "";
@@ -445,8 +455,8 @@ class ReefStudioPanel extends HTMLElement {
       <small>${escape(light.startup_hold ? "Sicherer Startmodus · es wurden nach dem Neustart keine Lichtwerte gesendet" : light.preview ? "Live-Vorschau · noch " + this.durationText(previewRemaining) + " · danach Tagesprofil" : scene ? (light.scene?.manual ? "Manueller Modus · " + scene.name + " · dauerhaft" : "Szene · " + scene.name + " · noch " + this.durationText(sceneRemaining)) : program ? (light.program_execution === "device" ? "Läuft ausfallsicher in der Lampe · " : "Aktiv · ") + program.name :
         light.restoring ? "Warte auf Wiederherstellung" : "Lampeneigener Modus")}</small>
       <div class="notice">${escape(light.error)}</div><small>${label}</small>${this.bars(actual)}
-      ${points.length > 1 ? `<details class="comparison" ${comparisonOpen ? "open" : ""}><summary>Geplante Kanalwerte · ${clock(preview)}</summary>
-        ${this.bars(interpolate(points, preview))}</details>` : ""}`;
+      ${points.length > 1 ? `<details class="comparison" ${comparisonOpen ? "open" : ""}><summary>Geplante Kanalwerte · ${clock(preview)}${acclimPct ? ` · ${acclimPct} % durch Akklimatisierung` : ""}</summary>
+        ${this.bars(interpolate(points, preview).map(level => acclimPct ? Math.round(level * acclimPct / 100) : level))}</details>` : ""}`;
     const control = this.$.querySelector("#control");
     const buttons = [
       light.preview && ["preview_cancel", "Timer abbrechen – Tagesprofil fortsetzen"],
@@ -531,7 +541,7 @@ class ReefStudioPanel extends HTMLElement {
     node.querySelectorAll("button").forEach(button => { button.disabled = this.busy; });
   }
 
-  draw(points, now, preview) {
+  draw(points, now, preview, acclimPct = null) {
     const x = minute => 42 + minute * 668 / 1440;
     const y = level => 170 - level * 1.48;
     // Sample the complete linear curve densely so the preview remains smooth.
@@ -546,7 +556,11 @@ class ReefStudioPanel extends HTMLElement {
         <text x="35" y="${y(level) + 4}" text-anchor="end" fill="#b1c6da" font-size="12">${level}%</text>`).join("")}
       ${[0, 4, 8, 12, 16, 20, 24].map(hour => `<text x="${x(hour * 60)}" y="191" text-anchor="middle" fill="#b1c6da" font-size="13">${hour}:00</text>`).join("")}
       ${this.light.labels.map((_, index) => `<polyline points="${samples.map(p => `${x(p.minute)},${y(p.levels[index] ?? 0)}`).join(" ")}"
-        fill="none" stroke="${COLORS[index]}" stroke-width="2" vector-effect="non-scaling-stroke"/>`).join("")}
+        fill="none" stroke="${COLORS[index]}" stroke-width="2" vector-effect="non-scaling-stroke"${acclimPct ? ' stroke-dasharray="5 4" opacity=".45" data-curve="program"' : ""}/>`).join("")}
+      ${acclimPct ? this.light.labels.map((_, index) => `<polyline data-curve="acclim" points="${samples.map(p => `${x(p.minute)},${y((p.levels[index] ?? 0) * acclimPct / 100)}`).join(" ")}"
+        fill="none" stroke="${COLORS[index]}" stroke-width="2.5" vector-effect="non-scaling-stroke"/>`).join("") : ""}
+      ${acclimPct && samples.length ? interpolate(points, now).map((level, index) => index < this.light.labels.length ?
+        `<circle data-now-level cx="${x(now)}" cy="${y(level * acclimPct / 100)}" r="4" fill="${COLORS[index]}" stroke="#0c111b" stroke-width="1.5"/>` : "").join("") : ""}
       <path d="M${x(now)} 22V170" stroke="#83eee2" stroke-width="2" stroke-dasharray="4 3"/>
       <circle cx="${x(now)}" cy="22" r="4" fill="#83eee2"/>
       ${now !== preview ? `<path d="M${x(preview)} 22V170" stroke="#edf5ff" opacity=".8"/>` : ""}
