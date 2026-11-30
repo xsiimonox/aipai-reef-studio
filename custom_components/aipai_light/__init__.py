@@ -115,9 +115,10 @@ async def async_setup_entry(hass: HomeAssistant, entry: ConfigEntry) -> bool:
         night_store = await async_get_night_store(hass)
         hub.attach_night_store(night_store)
 
-        # Re-adopt an in-progress acclimation ramp across a restart.
+        # Re-adopt an in-progress acclimation ramp across a restart. Always
+        # adopt it; the hub only writes once nothing else owns the lamp.
         acclim_pending = night_store.get_acclim(serial)
-        if acclim_pending and not hub.studio.owns_output():
+        if acclim_pending:
             await hub.async_restore_acclimation(acclim_pending)
 
         # Re-adopt an active night-feeding (manual red look) across a restart, so

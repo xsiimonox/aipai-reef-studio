@@ -208,7 +208,7 @@ class AipaiAcclimationSensor(SensorEntity):
     @property
     def native_value(self) -> str:
         if not self._hub.is_acclimating:
-            return "off"
+            return "off"  # also while a cancelled ramp waits to restore 100%
         return f"{self._hub.acclimation_percent()}%"
 
     @property
@@ -221,8 +221,9 @@ class AipaiAcclimationSensor(SensorEntity):
             "level_pct": self._hub.acclimation_percent(),
             "days_remaining": self._hub.acclimation_days_remaining(),
             "start_pct": cfg.get("start_pct"),
-            "weeks": cfg.get("weeks"),
+            "days": cfg.get("days"),
             "started": cfg.get("started"),
+            "applied_pct": cfg.get("applied_pct"),
         }
 
 

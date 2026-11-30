@@ -90,8 +90,24 @@ class ReefGroups:
                 "physical_resume": getattr(members[0].hub, "physical_resume", None) if all(getattr(studio.hub, "physical_resume", None) == getattr(members[0].hub, "physical_resume", None) for studio in members) else None,
                 "startup_hold": any(studio.startup_hold for studio in members),
                 "scene": scene, "preview": preview, "sent": None, "sent_at": None, "error": None, "group": True,
+                # Show the ramp only when every member runs the same one.
+                "acclimation": self._shared_acclimation(members),
             })
         return output
+
+    @staticmethod
+    def _shared_acclimation(members: list) -> dict | None:
+        snaps = [
+            studio.hub.acclimation_snapshot() if hasattr(studio.hub, "acclimation_snapshot") else None
+            for studio in members
+        ]
+        first = snaps[0]
+        keys = ("started", "start_pct", "days", "cancelled")
+        if first is None or any(
+            snap is None or any(snap.get(key) != first.get(key) for key in keys) for snap in snaps
+        ):
+            return {"mixed": True} if any(snaps) else None
+        return dict(first) | {"pending": any(snap.get("pending") for snap in snaps)}
 
     async def command(self, group_id: str, msg: dict) -> None:
         group = self.groups.get(group_id)

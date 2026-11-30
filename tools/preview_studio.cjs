@@ -145,6 +145,46 @@ const root = path.resolve(__dirname, '..');
       assert(await page.evaluate(()=>document.documentElement.scrollWidth <= innerWidth), `Firmware page overflow at ${width}`);
       if (width === 1440 || width === 390) await page.screenshot({path: path.join(screenshotDir, `firmware-${width}.png`), fullPage: true});
     }
+    // Acclimation: hidden without backend support (Reef Bridge), form when
+    // idle, progress and a stop button while running.
+    await page.setViewportSize({width: 1440, height: 1000});
+    assert.equal(await panel.locator('#acclim').count(), 0, 'No acclimation UI without backend support');
+    await panel.evaluate(el => {
+      el.acclimCalls = [];
+      const running = {started: '2026-11-30', ends: '2026-12-14', start_pct: 80, days: 14, day: 3, percent: 84, applied_pct: 84, days_remaining: 11, cancelled: false, pending: false};
+      el._hass.callWS = async msg => {
+        el.acclimCalls.push(msg);
+        const acclimation = msg.action === 'acclim_start' ? running : null;
+        const lights = el.lights.filter(l => !l.group).map(light => ({...light, acclimation}));
+        return {lights, groups: el.groups.map(group => ({...group, acclimation}))};
+      };
+      el.kind = 'programs';
+    });
+    await panel.evaluate(el => el.refresh());
+    await page.waitForFunction(() => document.querySelector('aipai-reef-studio').shadowRoot.querySelector('#acclim-start'));
+    await panel.locator('#lamp').selectOption('demo');
+    await panel.locator('#acclim-reduce').fill('20');
+    await panel.locator('#acclim-days').fill('14');
+    const hint = await panel.locator('#acclim-hint').textContent();
+    assert(hint.includes('Heute 80 %') && hint.includes('64 % statt 80 %'), hint);
+    await panel.locator('#acclim-start').click();
+    await page.waitForFunction(() => !document.querySelector('aipai-reef-studio').busy);
+    const start = await panel.evaluate(el => el.acclimCalls.find(msg => msg.action === 'acclim_start'));
+    assert.deepEqual([start.serial, start.reduce_pct, start.days], ['demo', 20, 14]);
+    assert((await panel.locator('#acclim').textContent()).includes('Tag 3 von 14'));
+    assert((await panel.locator('#active-mode').textContent()).includes('Akklimatisierung 84%'));
+    assert.equal(await panel.locator('#acclim-stop').count(), 1);
+    for (const width of [1440, 390, 320]) {
+      await page.setViewportSize({width, height: 1000});
+      assert(await page.evaluate(()=>document.documentElement.scrollWidth <= innerWidth), `Acclimation overflow at ${width}`);
+      if (width !== 320) await panel.locator('#acclim').screenshot({path: path.join(screenshotDir, `acclimation-${width}.png`)});
+    }
+    await panel.locator('#acclim-stop').click();
+    await page.waitForFunction(() => !document.querySelector('aipai-reef-studio').busy);
+    assert(await panel.evaluate(el => el.acclimCalls.some(msg => msg.action === 'acclim_stop' && msg.serial === 'demo')));
+    assert.equal(await panel.locator('#acclim-start').count(), 1);
+    await page.setViewportSize({width: 1440, height: 1000});
+    await panel.locator('#acclim').screenshot({path: path.join(screenshotDir, 'acclimation-form-1440.png')});
     console.log('PASS: global program intensity, point duplication, 320–1440px layout, editors, groups, no JS errors. Screenshots: ' + screenshotDir);
   } finally { await browser.close(); }
 })().catch(error => { console.error(error); process.exit(1); });

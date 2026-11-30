@@ -317,6 +317,7 @@ class ReefStudio:
             "error": self.error,
             "restoring": bool(self.data["restore"] and not (self.data["program"] or self.data["scene"])),
             "activity": list(self.hub.activity),
+            "acclimation": self.hub.acclimation_snapshot(),
         }
 
     async def save(self, changes: dict) -> None:
@@ -400,6 +401,11 @@ class ReefStudio:
             validated = validate_library_item("programs", self.library.data["programs"][program])
             source = f"Tagesprogramm „{validated['name']}“ um {now:%H:%M}"
             target = fit_levels(levels_at(validated["points"], now.hour * 60 + now.minute), self.hub.roads)
+            acclim_pct = self.hub.acclimation_percent()
+            if acclim_pct < 100:
+                from .acclimation import scale_levels
+                target = scale_levels(target, acclim_pct)
+                source += f" · Akklimatisierung {acclim_pct}%"
 
         async def prepare(body: str) -> list[str]:
             state = parse_readconfig(body)
@@ -461,6 +467,11 @@ class ReefStudio:
         if self.library is None or item_id not in self.library.data["programs"]:
             raise ValueError("Bitte ein gespeichertes Tagesprogramm wählen.")
         program = validate_library_item("programs", self.library.data["programs"][item_id])
+        # The acclimation ramp scales only what is written to the lamp; the
+        # library program keeps its original values.
+        from .acclimation import scale_points
+        acclim_pct = self.hub.acclimation_percent()
+        points = scale_points(program["points"], acclim_pct)
 
         async def prepare(body: str) -> list[str]:
             state = parse_readconfig(body)
@@ -475,7 +486,7 @@ class ReefStudio:
                 raise ValueError("Das Konfigurationsformat passt nicht zum Kanalprofil.")
             if state.power != "on":
                 raise ValueError("Bitte die Lampe vor dem Speichern einschalten.")
-            rows = firmware_schedule_rows(program["points"], self.hub.roads, state.roads_real)
+            rows = firmware_schedule_rows(points, self.hub.roads, state.roads_real)
             # APK 3.1.93 treats 0/0 as a disabled auxiliary on/off timer. 23 is
             # a real switch-off hour, not the end marker of the hourly curve.
             # The curve itself interpolates circularly from hour 23 to hour 0.
@@ -499,7 +510,8 @@ class ReefStudio:
         self.error = None
         self.hub.log_activity(
             "Tagesprogramm auf Lampe gespeichert",
-            f"{program['name']}; 24 Stundenpunkte; Zusatz-Schalttimer 0–0 (aus); lampeneigener Automatikmodus",
+            f"{program['name']}; 24 Stundenpunkte; Zusatz-Schalttimer 0–0 (aus); lampeneigener Automatikmodus"
+            + (f"; Akklimatisierung {acclim_pct}% des Programms" if acclim_pct < 100 else ""),
         )
 
     async def command(self, msg: dict) -> None:
@@ -654,6 +666,7 @@ def register_studio_api(hass) -> None:
     vol.Required("type"): "aipai_light/studio",
     vol.Required("action"): vol.In((
         "list", "save", "delete", "activate", "manual", "preview", "preview_cancel", "resume", "release", "group_save", "group_delete", "indicator", "physical_resume", "firmware_check", "firmware_install", "firmware_check_all",
+        "acclim_start", "acclim_stop",
     )),
     vol.Optional("serial"): str,
     vol.Optional("kind"): vol.In(("programs", "scenes")),
@@ -665,6 +678,8 @@ def register_studio_api(hass) -> None:
     vol.Optional("name"): str,
     vol.Optional("serials"): [str],
     vol.Optional("enabled"): bool,
+    vol.Optional("reduce_pct"): vol.All(int, vol.Range(min=1, max=90)),
+    vol.Optional("days"): vol.All(int, vol.Range(min=1, max=120)),
 })
 @websocket_api.async_response
 async def studio_command(hass, connection, msg) -> None:
@@ -696,7 +711,9 @@ async def studio_command(hass, connection, msg) -> None:
             await groups.delete(msg.get("item_id", ""))
         elif action != "list":
             serial = msg.get("serial", "")
-            if serial.startswith("group:"):
+            if action in ("acclim_start", "acclim_stop"):
+                await acclimation_command(hass, groups, serial, msg)
+            elif serial.startswith("group:"):
                 if action.startswith("firmware_"):
                     raise ValueError("Firmware wird ausschließlich für einzelne Lampen geprüft; keine Gruppeninstallation.")
                 await groups.command(serial.removeprefix("group:"), msg)
@@ -715,3 +732,33 @@ async def studio_command(hass, connection, msg) -> None:
             "update": update_status,
         },
     )
+
+
+async def acclimation_command(hass, groups, serial: str, msg: dict) -> None:  # noqa: ANN001
+    """Start or stop the acclimation ramp on one lamp or every group member.
+
+    Runs outside the Studio lock: the hub takes that lock itself when it
+    re-saves the day program on the lamp."""
+    hubs = {
+        hub.serial: hub for hub in hass.data.get(DOMAIN, {}).values()
+        if isinstance(hub, AipaiLightHub)
+    }
+    if serial.startswith("group:"):
+        group = groups.groups.get(serial.removeprefix("group:"))
+        if group is None:
+            raise ValueError("Gruppe nicht gefunden.")
+        targets = [hubs.get(member) for member in group["serials"]]
+        if any(hub is None for hub in targets):
+            raise ValueError("Nicht alle Gruppenlampen sind geladen.")
+    else:
+        if serial not in hubs:
+            raise ValueError("Lampe nicht gefunden.")
+        targets = [hubs[serial]]
+    if msg["action"] == "acclim_stop":
+        for hub in targets:
+            await hub.async_stop_acclimation()
+        return
+    if "reduce_pct" not in msg or "days" not in msg:
+        raise ValueError("Bitte Reduzierung in Prozent und Dauer in Tagen angeben.")
+    for hub in targets:
+        await hub.async_start_acclimation(msg["reduce_pct"], msg["days"])

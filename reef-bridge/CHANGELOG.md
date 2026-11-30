@@ -1,5 +1,9 @@
 # Reef Bridge Changelog
 
+## 0.15.1
+
+- Gemeinsamer Editor 0.30.0. Die neue Akklimatisierung aus Home Assistant wird in der Bridge ausgeblendet, weil die Bridge sie nicht ausführt. Keine neuen Lampenbefehle.
+
 ## 0.15.0
 
 - Gemeinsamer Aquarium-Editor 0.29.0 mit Designsprache 0.2.0 für HA und Bridge.

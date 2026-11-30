@@ -1,5 +1,5 @@
 const COLORS = ["#dbefff", "#62bcff", "#ff818a", "#63ddb5", "#838dff", "#ce94ff", "#a983ef", "#ffd18b"];
-const REEF_STUDIO_VERSION = "0.29.0";
+const REEF_STUDIO_VERSION = "0.30.0";
 const escape = value => String(value ?? "").replace(/[&<>"']/g, char =>
   ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" })[char]);
 const clock = minute => [Math.floor(minute / 60), minute % 60].map(n => String(n).padStart(2, "0")).join(":");
@@ -110,7 +110,8 @@ const STYLE = `
   .notice:not(:empty){padding:12px 16px;background:#332b21;border:1px solid #665034;border-radius:12px;margin-bottom:16px}.empty{padding:32px}
   @media(max-width:1000px){.grid{grid-template-columns:minmax(0,1fr)}.grid>section{height:auto}.bar{grid-template-columns:105px minmax(50px,1fr) 46px}}
   @media(max-width:750px){main{padding:20px 16px 40px}.head{align-items:flex-start;gap:20px}.head .device-field{flex-basis:100%;max-width:none}.panel{padding:20px;border-radius:18px}.edit-grid{grid-template-columns:minmax(0,1fr);gap:28px}.mode-note{align-items:flex-start;flex-direction:column;gap:6px}.mode-note strong{text-align:left}.tabs{margin-top:20px}.tabs button{font-size:.76rem;padding:10px 3px}.actions>button{flex:1 1 160px}.actions>small{flex-basis:100%}.library-actions select{flex-basis:100%;width:100%}.library-actions .field{flex:1 1 120px}.slider{grid-template-columns:96px minmax(36px,1fr) 64px;gap:10px}.slider input[type=number]{width:64px}.slider:has(#master-level){grid-template-columns:96px minmax(30px,1fr) 64px;padding:8px}.preview-actions{grid-template-columns:120px minmax(0,1fr)}}
-  @media(prefers-reduced-motion:reduce){button{transition:none}}
+  .acclim{margin-top:20px}.acclim .track{height:8px;margin-top:14px}.acclim .form-grid{margin-bottom:0}.acclim-stats{display:flex;flex-wrap:wrap;gap:8px 20px;margin-top:10px;font-variant-numeric:tabular-nums}
+    @media(prefers-reduced-motion:reduce){button{transition:none}}
   @media(max-width:420px){.tabs{grid-template-columns:repeat(2,minmax(0,1fr))}.tabs button{font-size:.84rem}.preview-actions{grid-template-columns:100px minmax(0,1fr)}.firmware-lamp summary{grid-template-columns:minmax(0,1fr) 18px;gap:6px 10px}.firmware-lamp summary:after{grid-column:2;grid-row:1/3}.firmware-lamp summary .pill{grid-column:1;justify-self:start;max-width:none;text-align:left}}
 `;
 
@@ -153,6 +154,12 @@ class ReefStudioPanel extends HTMLElement {
   get $() { return this.shadowRoot; }
 
   activeMode(light) {
+    const acclim = light.acclimation;
+    const base = this.baseMode(light);
+    return acclim && !acclim.mixed && !acclim.cancelled ? `${base} · Akklimatisierung ${acclim.percent}%` : base;
+  }
+
+  baseMode(light) {
     if (light.startup_hold) return "Sicherer Start · Lampenzustand unverändert";
     if (light.preview) return "Live-Vorschau";
     if (light.bridge_mode === "lease") return "Home Assistant · zeitlich bestätigte Steuerung";
@@ -343,6 +350,7 @@ class ReefStudioPanel extends HTMLElement {
       </section><section class="panel"><div class="row spread"><h2>Kanalpegel</h2><span id="online" class="pill"></span></div>
         <div id="live"></div><div id="control" class="actions"></div>
       </section></div>
+      ${light.acclimation !== undefined ? '<section class="panel acclim" id="acclim" aria-live="polite"></section>' : ""}
       <div class="tabs"><button data-tab="programs" aria-pressed="${this.kind === "programs"}">Tagesprogramme</button>
       <button data-tab="scenes" aria-pressed="${this.kind === "scenes"}">Szenen</button>
       <button data-tab="groups" aria-pressed="${this.kind === "groups"}">Gruppen</button>
@@ -465,6 +473,62 @@ class ReefStudioPanel extends HTMLElement {
     });
     const curvePreview = this.$.querySelector("[data-curve-preview]");
     if (curvePreview) curvePreview.disabled = this.busy || !light.local || !light.online;
+    this.acclimation();
+  }
+
+  // Acclimation: dim the program now and climb back in daily steps. The
+  // library program is never changed; HA scales what it writes to the lamp.
+  acclimation() {
+    const light = this.light;
+    const node = this.$.querySelector("#acclim");
+    if (!node || !light) return;
+    const acclim = light.acclimation;
+    const program = light.programs?.[light.program];
+    const peak = Math.max(0, ...(program?.points ?? light.firmware_points ?? []).flatMap(point => point.levels));
+    const signature = JSON.stringify([light.serial, acclim, peak, light.group]);
+    if (node.dataset.signature !== signature) {
+      node.dataset.signature = signature;
+      const date = iso => new Date(iso + "T12:00:00").toLocaleDateString("de-DE", {day: "2-digit", month: "2-digit", year: "numeric"});
+      const head = `<div class="row spread"><h2>Akklimatisierung</h2>${acclim && !acclim.mixed ? `<span class="pill">${acclim.cancelled ? "wird beendet" : `Tag ${acclim.day} von ${acclim.days}`}</span>` : ""}</div>`;
+      if (acclim && !acclim.mixed && acclim.cancelled) {
+        node.innerHTML = `${head}<p class="muted" style="margin-top:8px">Beendet. Das Tagesprogramm wird wieder mit 100&nbsp;% gespeichert, sobald die Lampe erreichbar ist.</p>`;
+      } else if (acclim && !acclim.mixed) {
+        const progress = acclim.days ? Math.round(100 * acclim.day / acclim.days) : 100;
+        const peakText = peak ? ` · Stärkster Kanal ${Math.round(peak * acclim.percent / 100)}&nbsp;% statt ${peak}&nbsp;%` : "";
+        node.innerHTML = `${head}
+          <p class="muted" style="margin-top:8px">Das Programm läuft heute mit <strong>${acclim.percent}&nbsp;%</strong> seiner Werte${peakText}. Es steigt jeden Tag gleichmäßig und erreicht am ${date(acclim.ends)} wieder 100&nbsp;%. Das gespeicherte Programm bleibt unverändert.</p>
+          <div class="track" role="progressbar" aria-valuemin="0" aria-valuemax="100" aria-valuenow="${progress}" aria-label="Fortschritt der Akklimatisierung"><div class="fill" style="--c:#a0e7df;--pct:${progress}%"></div></div>
+          <div class="acclim-stats"><small>Start ${date(acclim.started)} mit ${acclim.start_pct}&nbsp;%</small><small>Noch ${acclim.days_remaining} ${acclim.days_remaining === 1 ? "Tag" : "Tage"}</small>
+          ${acclim.pending ? "<small>Wird beim nächsten Kontakt auf die Lampe geschrieben</small>" : ""}</div>
+          <div class="actions"><button id="acclim-stop" class="danger">Akklimatisierung beenden – sofort 100&nbsp;%</button></div>`;
+      } else {
+        node.innerHTML = `${head}
+          <p class="muted" style="margin-top:8px">Senkt das Tagesprogramm${light.group ? " aller Gruppenlampen" : ""} jetzt ab und fährt es Tag für Tag gleichmäßig auf die gespeicherten Werte zurück, etwa nach neuen Korallen. Das Programm selbst wird nicht verändert.</p>
+          ${acclim?.mixed ? '<p class="notice">Die Gruppenlampen haben gerade unterschiedliche Akklimatisierungen. Ein Start hier ersetzt sie für alle Lampen.</p>' : ""}
+          <div class="form-grid"><label class="field">Reduzieren um · %<input id="acclim-reduce" type="number" min="1" max="90" step="1" value="${this.acclimReduce ?? 20}"></label>
+          <label class="field">Zurück auf 100 % in · Tagen<input id="acclim-days" type="number" min="1" max="120" step="1" value="${this.acclimDays ?? 14}"></label></div>
+          <small id="acclim-hint"></small>
+          <div class="actions"><button id="acclim-start" class="primary">Akklimatisierung starten</button>
+          ${acclim?.mixed ? '<button id="acclim-stop" class="danger">Alle beenden</button>' : ""}</div>`;
+        const reduce = node.querySelector("#acclim-reduce");
+        const days = node.querySelector("#acclim-days");
+        const hint = () => {
+          const r = Number(reduce.value), d = Number(days.value);
+          if (!reduce.checkValidity() || !days.checkValidity()) { node.querySelector("#acclim-hint").textContent = "Reduzierung 1–90 %, Dauer 1–120 Tage."; return; }
+          this.acclimReduce = r; this.acclimDays = d;
+          const peakText = peak ? ` Stärkster Kanal heute ${Math.round(peak * (100 - r) / 100)} % statt ${peak} %.` : "";
+          node.querySelector("#acclim-hint").textContent = `Heute ${100 - r} % des Programms, danach täglich etwa +${(r / d).toFixed(1).replace(".", ",")} Prozentpunkte bis 100 %.${peakText}`;
+        };
+        reduce.oninput = hint; days.oninput = hint; hint();
+        node.querySelector("#acclim-start").onclick = () => {
+          if (!reduce.reportValidity() || !days.reportValidity()) return;
+          this.send("acclim_start", {reduce_pct: Number(reduce.value), days: Number(days.value)});
+        };
+      }
+      const stop = node.querySelector("#acclim-stop");
+      if (stop) stop.onclick = () => this.send("acclim_stop");
+    }
+    node.querySelectorAll("button").forEach(button => { button.disabled = this.busy; });
   }
 
   draw(points, now, preview) {
