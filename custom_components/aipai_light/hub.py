@@ -95,10 +95,11 @@ class AipaiLightHub:
         self.day_curves: list[list[int]] | None = None
         self.night_config: dict[str, Any] | None = None
         self._night_store = None
-        # Acclimation ramp: {"started": iso-date, "start_pct": int, "weeks": int}
-        # or None. Scales the whole composed schedule, climbing to 100% daily.
+        # Acclimation ramp (see acclimation.py) or None. Scales the program
+        # written to the lamp, climbing back to 100% in daily steps.
         self.acclim: dict[str, Any] | None = None
         self._acclim_unsub = None
+        self._acclim_lock = None
         self._storm_active = False        # a lightning storm effect is running
         # Timed lights-off state.
         self._off_store = None
@@ -775,97 +776,174 @@ class AipaiLightHub:
         return scale_curves(composed, self.acclimation_factor())
 
     # -- acclimation ramp --------------------------------------------------
+    # A per-lamp multiplier on the program, never an edit of the program
+    # itself. See acclimation.py for the maths and the stored shape.
+
+    def _today(self):  # noqa: ANN202
+        return self._now().date()
+
+    def acclimation_percent(self) -> int:
+        """Share of the program the lamp should run today (100 = unchanged)."""
+        from . import acclimation as acc
+
+        cfg = self.acclim
+        if not cfg or cfg.get("cancelled"):
+            return 100
+        return acc.ramp_percent(cfg, self._today())
 
     def acclimation_factor(self) -> float:
-        """Current schedule multiplier (0..1): climbs from start% to 100% over
-        the configured weeks. 1.0 when no ramp is active."""
-        cfg = self.acclim
-        if not cfg:
-            return 1.0
-        from datetime import date
-
-        try:
-            started = date.fromisoformat(cfg["started"])
-        except (ValueError, KeyError, TypeError):
-            return 1.0
-        weeks = max(1, int(cfg.get("weeks", 4)))
-        start_pct = max(1, min(100, int(cfg.get("start_pct", 40))))
-        total_days = weeks * 7
-        elapsed = (dt_util.now().date() - started).days
-        progress = max(0.0, min(1.0, elapsed / total_days)) if total_days else 1.0
-        frac = start_pct / 100.0 + progress * (1.0 - start_pct / 100.0)
-        return max(0.0, min(1.0, frac))
+        return self.acclimation_percent() / 100.0
 
     @property
     def is_acclimating(self) -> bool:
-        return self.acclim is not None
-
-    def acclimation_percent(self) -> int:
-        return round(self.acclimation_factor() * 100)
+        return self.acclim is not None and not self.acclim.get("cancelled")
 
     def acclimation_days_remaining(self) -> int:
-        cfg = self.acclim
-        if not cfg:
-            return 0
-        from datetime import date
+        from . import acclimation as acc
 
-        try:
-            started = date.fromisoformat(cfg["started"])
-        except (ValueError, KeyError, TypeError):
-            return 0
-        total = max(1, int(cfg.get("weeks", 4))) * 7
-        return max(0, total - (dt_util.now().date() - started).days)
+        return acc.days_remaining(self.acclim, self._today()) if self.is_acclimating else 0
 
-    def _republish_schedule(self) -> None:
-        """Re-write the device curves for the current acclimation factor, without
-        disturbing a timed-off, a night-feed, or a manual look (schedule only)."""
-        if not self.has_state:
-            return
-        if self.off_until or self._nf_active or self.state.mode != "1":
-            return
-        from .schedule import curve_to_csv
+    def acclimation_snapshot(self) -> dict[str, Any] | None:
+        from . import acclimation as acc
 
-        rows = [curve_to_csv(c) for c in self._compose(self._day_base())]
-        self.apply_schedule(road_data=rows)  # mode unchanged
+        if self.acclim is None:
+            return None
+        snap = acc.snapshot(self.acclim, self._today()) or {}
+        snap["percent"] = self.acclimation_percent()
+        snap["cancelled"] = bool(self.acclim.get("cancelled"))
+        snap["pending"] = snap.get("applied_pct") != snap["percent"]
+        return snap
 
-    async def async_start_acclimation(self, start_pct: int, weeks: int) -> bool:
-        self.acclim = {
-            "started": dt_util.now().date().isoformat(),
-            "start_pct": max(1, min(100, int(start_pct))),
-            "weeks": max(1, int(weeks)),
-        }
-        _LOGGER.info("Acclimation started for %s: %d%% -> 100%% over %d weeks",
-                     self.serial, self.acclim["start_pct"], self.acclim["weeks"])
-        if self._night_store is not None:
-            await self._night_store.async_set_acclim(self.serial, self.acclim)
+    async def async_start_acclimation(self, reduce_pct: int, days: int) -> bool:
+        """Dim the program by ``reduce_pct`` % now, back to 100% over ``days``."""
+        from . import acclimation as acc
+
+        studio = getattr(self, "studio", None)
+        if self.day_curves is None and not (studio and studio.data.get("program")):
+            # Legacy schedule path: freeze the unscaled curves first, so later
+            # daily steps never scale an already dimmed device curve again.
+            self.day_curves = self._day_base()
+            self._persist_day()
+        self.acclim = acc.new_ramp(reduce_pct, days, self._today())
+        self.log_activity(
+            "Akklimatisierung gestartet",
+            f"{self.acclim['start_pct']}% des Programms, in {self.acclim['days']} Tagen zurück auf 100%",
+        )
+        await self._async_save_acclim()
         self._start_acclim_timer()
-        self._republish_schedule()
+        await self.async_apply_acclimation()
         self._notify()
         return True
 
     async def async_stop_acclimation(self, *, completed: bool = False) -> bool:
+        """End the ramp and put the full program back on the lamp.
+
+        If the lamp can't be written right now the ramp stays as 'cancelled'
+        (100%) and is retried every hour, so the lamp is never left dimmed."""
         if self.acclim is None:
             return False
-        self.acclim = None
-        self._cancel_acclim_timer()
-        if self._night_store is not None:
-            await self._night_store.async_clear_acclim(self.serial)
-        _LOGGER.info("Acclimation %s for %s - back to full schedule",
-                     "completed" if completed else "stopped", self.serial)
-        self._republish_schedule()  # factor is now 1.0 -> full brightness
+        self.acclim["cancelled"] = True
+        await self._async_save_acclim()
+        self.log_activity(
+            "Akklimatisierung " + ("abgeschlossen" if completed else "abgebrochen"),
+            "Programm wird wieder mit 100% gespeichert",
+        )
+        await self.async_apply_acclimation()
         self._notify()
         return True
 
     async def async_restore_acclimation(self, cfg: dict[str, Any]) -> None:
-        """Re-adopt an in-progress ramp after a restart. The catch-up write
-        happens on the first readconfig, once device state is known."""
-        self.acclim = dict(cfg)
+        """Re-adopt a ramp after a restart; the catch-up write happens on the
+        first readconfig or the next hourly check."""
+        from . import acclimation as acc
+
+        restored = acc.normalize(cfg)
+        if restored is None:
+            return
+        if cfg.get("cancelled"):
+            restored["cancelled"] = True
+        self.acclim = restored
         self._start_acclim_timer()
 
+    async def _async_save_acclim(self) -> None:
+        if self._night_store is None:
+            return
+        if self.acclim is None:
+            await self._night_store.async_clear_acclim(self.serial)
+        else:
+            await self._night_store.async_set_acclim(self.serial, self.acclim)
+
+    async def async_apply_acclimation(self) -> None:
+        """Bring the lamp to today's ramp level if it isn't there yet."""
+        from . import acclimation as acc
+
+        if self.acclim is None:
+            return
+        if self._acclim_lock is None:
+            import asyncio
+
+            self._acclim_lock = asyncio.Lock()
+        async with self._acclim_lock:
+            cfg = self.acclim
+            if cfg is None:
+                return
+            if not cfg.get("cancelled") and acc.is_complete(cfg, self._today()):
+                cfg["cancelled"] = True
+                self.log_activity("Akklimatisierung abgeschlossen", "Programm wieder bei 100%")
+            pct = self.acclimation_percent()
+            if cfg.get("cancelled") and cfg.get("applied_pct") is None:
+                pass  # never written to the lamp: nothing to undo
+            elif cfg.get("applied_pct") != pct:
+                if not await self._async_write_acclimation(pct):
+                    return
+                cfg["applied_pct"] = pct
+            if cfg.get("cancelled"):
+                self.acclim = None
+                self._cancel_acclim_timer()
+            await self._async_save_acclim()
+            self._notify()
+
+    async def _async_write_acclimation(self, pct: int) -> bool:
+        """Write the program at ``pct`` % to the lamp. False = try again later."""
+        if not self.has_state or not self.available:
+            return False
+        if self.off_until or self._nf_active or self._storm_active:
+            return False  # a timed off / night feed / storm owns the lamp now
+        studio = getattr(self, "studio", None)
+        if studio is not None and (studio.startup_hold or studio.owns_output()):
+            # A HA-run program is scaled live on every minute tick; a scene or
+            # preview owns the lamp and the program is written once it ends.
+            return bool(
+                studio.data.get("program_execution") == "ha"
+                and not (studio.data.get("scene") or studio.data.get("preview"))
+            )
+        if studio is not None and studio.data.get("program"):
+            if studio.data.get("program_execution") != "device":
+                return False
+            try:
+                async with studio.lock:
+                    await studio.deploy_program(studio.data["program"])
+            except (OSError, ValueError) as err:
+                self.log_activity("Akklimatisierung: Speichern fehlgeschlagen", str(err), "warning")
+                return False
+            self.log_activity("Akklimatisierung", f"Tagesprogramm mit {pct}% auf der Lampe gespeichert")
+            return True
+        if self.state.mode != "1":
+            return False  # manual look: no program to scale
+        from .schedule import curve_to_csv
+
+        rows = [curve_to_csv(c) for c in self._compose(self._day_base())]
+        if not self.apply_schedule(road_data=rows):
+            return False
+        self.log_activity("Akklimatisierung", f"Zeitplan mit {pct}% gespeichert")
+        return True
+
     def _start_acclim_timer(self) -> None:
+        # Hourly, not just at midnight: catches up a lamp that was offline,
+        # a scene that was running, or a restart, within the hour.
         if self._acclim_unsub is None:
             self._acclim_unsub = async_track_time_change(
-                self.hass, self._async_acclim_daily, hour=0, minute=5, second=0
+                self.hass, self._async_acclim_tick, minute=1, second=30
             )
 
     def _cancel_acclim_timer(self) -> None:
@@ -874,14 +952,9 @@ class AipaiLightHub:
             self._acclim_unsub = None
 
     @callback
-    def _async_acclim_daily(self, _now) -> None:  # noqa: ANN001
-        if not self.acclim:
-            return
-        if self.acclimation_factor() >= 1.0:
-            self.hass.async_create_task(self.async_stop_acclimation(completed=True))
-        else:
-            self._republish_schedule()
-            self._notify()
+    def _async_acclim_tick(self, _now) -> None:  # noqa: ANN001
+        if self.acclim:
+            self.hass.async_create_task(self.async_apply_acclimation())
 
     def apply_scene(self, levels_pct: list[int]) -> bool:
         """Show a fixed per-channel look now (manual mode, one saveconfig).
@@ -1160,7 +1233,7 @@ class AipaiLightHub:
                 self.auto_sync_clock()
                 # Catch the acclimation ramp up to today's level after a restart.
                 if self.acclim is not None:
-                    self._republish_schedule()
+                    self.hass.async_create_task(self.async_apply_acclimation())
             elif self._resync_on_state:
                 # The light just reconnected (e.g. after losing power). Its clock
                 # may have reset, so correct it now that its timezone is known.

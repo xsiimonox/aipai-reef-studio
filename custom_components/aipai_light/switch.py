@@ -166,7 +166,7 @@ class AipaiNightFeedingSwitch(SwitchEntity):
 
 
 class AipaiAcclimationSwitch(SwitchEntity):
-    """Acclimation ramp: dim the whole schedule and climb to 100% over weeks.
+    """Acclimation ramp: dim the whole program and climb back to 100% daily.
 
     On: start the ramp from the configured start level, growing daily. Off:
     jump straight back to the full schedule. Start level and length are set per
@@ -197,7 +197,9 @@ class AipaiAcclimationSwitch(SwitchEntity):
         opts = self._entry.options
         start_pct = int(opts.get(CONF_ACCLIM_START, DEFAULT_ACCLIM_START))
         weeks = int(opts.get(CONF_ACCLIM_WEEKS, DEFAULT_ACCLIM_WEEKS))
-        await self._hub.async_start_acclimation(start_pct, weeks)
+        # The options keep the original "start level / weeks" form; the
+        # Studio panel sets the reduction and days directly.
+        await self._hub.async_start_acclimation(100 - start_pct, weeks * 7)
 
     async def async_turn_off(self, **kwargs: Any) -> None:
         await self._hub.async_stop_acclimation()

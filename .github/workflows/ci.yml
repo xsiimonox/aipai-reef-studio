@@ -35,6 +35,10 @@ jobs:
         run: python tools/test_indicator_light.py
       - name: Check firmware metadata and fail-closed installation
         run: python tools/test_lamp_firmware.py
+      - name: Check acclimation ramp
+        run: |
+          python tools/test_acclimation.py
+          python tools/test_acclimation_hub.py
       - name: Check shared cloud MQTT transport
         run: |
           pip install paho-mqtt==2.1.0

@@ -1,6 +1,16 @@
 # Changelog
 
-## [Unreleased]
+## [0.30.0] - 2026-11-30
+
+### Added
+
+- **Akklimatisierung** im AiPai Studio für Lampen und Gruppen: Programm jetzt um X % senken und in N Tagen in gleichmäßigen Tagesschritten auf die gespeicherten Werte zurückfahren. Das Bibliotheksprogramm bleibt unverändert, HA speichert täglich die skalierte Kurve auf der Lampe. Übersteht Neustarts, holt verpasste Tage stündlich nach und lässt sich jederzeit beenden.
+
+### Fixed
+
+- Der bestehende Schalter „Acclimation“ überschrieb ein im Studio gespeichertes Tagesprogramm mit alten Zeitplankurven und konnte bei fehlender Tageskurve die bereits gedimmte Kurve erneut dimmen. Er nutzt jetzt denselben Ablauf wie das Studio.
+
+### Changed
 
 - Cloud-MQTT nutzt das gemeinsame Modul `doseen_mqtt.py` (identisch mit der Nachfüllanlage) und die paho-mqtt-Callback-API v2. Die veraltete API v1 hätte mit paho-mqtt 3 nicht mehr funktioniert. Verhalten unverändert.
 

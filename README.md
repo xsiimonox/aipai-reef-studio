@@ -24,7 +24,7 @@ Lampen direkt im lokalen Netzwerk über ihre HTTP-Schnittstelle.
 
 **[AIPAI Reef Bridge für ESP32](reef-bridge/README.md)** – experimentelle Standalone-Firmware mit demselben AiPai-Studio-Editor, Bibliotheken und Gruppen für bis zu zwölf Lampen (für schnelle Gruppen-Vorschauen bis acht empfohlen). Für 30+ Lampen werden mehrere Bridges empfohlen. USB-/Browser-Installer für macOS und Windows sowie optionale Home-Assistant-Anbindung mit lokalem Fallback. Beide Varianten verwenden eine gemeinsame Oberfläche; CI prüft zusammengehörige Versionen. Bibliotheksdaten zwischen HA und Bridge werden nicht automatisch abgeglichen.
 
-Reef Bridge 0.15.0 wird von AiPai Studio 0.29.0 im selben Netz automatisch erkannt und als Home-Assistant-Gerät inklusive Direktlink zum Bridge-Webinterface angeboten.
+Reef Bridge 0.15.1 wird von AiPai Studio 0.30.0 im selben Netz automatisch erkannt und als Home-Assistant-Gerät inklusive Direktlink zum Bridge-Webinterface angeboten.
 
 Eine konkrete Planung für 1–36 Lampen steht unter [Reef Bridge: Größe und Skalierung](docs/reef-bridge-scaling.md).
 
@@ -85,6 +85,12 @@ Den Ordner `custom_components/aipai_light` nach `/config/custom_components/aipai
 Ein Programm besteht aus Zeitpunkten und den Prozentwerten aller Kanäle. Zwischen zwei Punkten verläuft der Übergang linear. Der Rampen-Assistent erzeugt aus Sonnenaufgang, Hochrampe, Sonnenuntergang und Runterrampe direkt ein vollständiges Programm. **Auf Lampe speichern & aktivieren** tastet den Verlauf auf die 24 Stundenpunkte der Firmware ab, speichert diese dauerhaft und schaltet den lampeneigenen Automatikmodus ein. Die Firmware interpoliert zwischen den Stundenwerten; das Programm läuft daher auch bei HA-, Internet- oder MQTT-Ausfall weiter. Programme und Szenen liegen in einer gemeinsamen Bibliothek und sind an jeder eingerichteten Lampe verfügbar.
 
 Nach einem Update aus einer älteren Version werden zuvor von HA ausgeführte Profile einmalig im **Sicheren Startmodus** gehalten: AiPai Studio liest den Zustand, sendet aber beim HA-Neustart keine Lichtwerte. Das gewünschte Programm anschließend einmal auswählen und auf der Lampe aktivieren. Danach erscheint der Modus **Auf Lampe gespeichert**. Änderungen an diesem aktiven Profil werden beim Speichern erneut auf die erreichbare Lampe übertragen.
+
+### Akklimatisierung
+
+Unter den Kanalpegeln senkt **Akklimatisierung** das laufende Tagesprogramm einer Lampe oder Gruppe sofort um einen Prozentsatz und fährt es in gleichmäßigen Tagesschritten auf die gespeicherten Werte zurück, etwa nach neuen Korallen. Beispiel: Ein Programm mit 50&nbsp;% Spitze, *Reduzieren um 20&nbsp;%* und *14 Tage* läuft heute mit 40&nbsp;% und erreicht nach 14 Tagen wieder 50&nbsp;%. Die Reduzierung ist relativ zum Programm, alle Kanäle und Zeitpunkte werden gleich skaliert.
+
+Das Programm in der Bibliothek bleibt unverändert. Home Assistant speichert jeden Tag die skalierte 24-Stunden-Kurve auf der Lampe; fällt HA aus, behält die Lampe den Stand des Vortags. Die Akklimatisierung übersteht HA-Neustarts, holt verpasste Tage (Lampe offline, Szene aktiv) innerhalb einer Stunde nach und kann jederzeit beendet werden. Dann wird sofort wieder das volle Programm gespeichert. Szenen und Vorschauen werden nicht skaliert. Die Reef Bridge bietet die Funktion nicht an.
 
 ### Szenen
 

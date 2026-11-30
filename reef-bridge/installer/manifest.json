@@ -1,6 +1,6 @@
 {
   "name": "AIPAI Reef Bridge (ESP32 WROOM)",
-  "version": "0.15.0",
+  "version": "0.15.1",
   "new_install_prompt_erase": true,
   "builds": [
     {
