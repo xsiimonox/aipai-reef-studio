@@ -7,14 +7,21 @@ from __future__ import annotations
 
 import json
 import logging
-import secrets
 import time
 from collections.abc import Callable
 from typing import Any
 
-import paho.mqtt.client as mqtt
-
-from .const import MQTT_HOST, MQTT_PASSWORD, MQTT_PORT, MQTT_USERNAME, MQTT_WS_PATH
+from .doseen_mqtt import (
+    BROKER_HOST,
+    BROKER_PORT_WEBSOCKET,
+    KIND_LIGHT,
+    client_id,
+    command_topic,
+    create_client,
+    decode_payload,
+    device_topic,
+    is_success,
+)
 
 _LOGGER = logging.getLogger(__name__)
 
@@ -41,45 +48,39 @@ class AipaiMqttClient:
         # suffix means HA never collides with the app (or another HA, or a probe).
         # The device replies to light/<serial>/dev for ANY requester and accepts
         # commands on light/<serial>/mob from anyone, so the id can be anything.
-        client_id = f"A8SE8-{serial}-HA-{secrets.token_hex(3)}"
-        self._client = mqtt.Client(client_id=client_id, transport="websockets")
-        self._client.ws_set_options(path=MQTT_WS_PATH)
-        self._client.username_pw_set(MQTT_USERNAME, MQTT_PASSWORD)
+        self._client = create_client(client_id(f"A8SE8-{serial}"), websocket=True)
         self._client.on_connect = self._handle_connect
         self._client.on_disconnect = self._handle_disconnect
         self._client.on_message = self._handle_message
 
     def connect(self) -> None:
-        self._client.connect(MQTT_HOST, MQTT_PORT, keepalive=60)
+        self._client.connect(BROKER_HOST, BROKER_PORT_WEBSOCKET, keepalive=60)
         self._client.loop_start()
 
     def disconnect(self) -> None:
         self._client.loop_stop()
         self._client.disconnect()
 
-    def _handle_connect(self, client, userdata, flags, rc) -> None:  # noqa: ANN001
-        connected = rc == 0
+    def _handle_connect(self, client, userdata, flags, rc, properties=None) -> None:  # noqa: ANN001
+        connected = is_success(rc)
         if connected:
-            client.subscribe(f"light/{self._serial}/dev")
+            client.subscribe(device_topic(KIND_LIGHT, self._serial))
         else:
             _LOGGER.warning("AIPAI broker connect failed for %s: rc=%s", self._serial, rc)
         if self._on_connection_change:
             self._on_connection_change(connected)
 
-    def _handle_disconnect(self, client, userdata, rc) -> None:  # noqa: ANN001
+    def _handle_disconnect(self, client, userdata, flags, rc, properties=None) -> None:  # noqa: ANN001
         if self._on_connection_change:
             self._on_connection_change(False)
 
     def _handle_message(self, client, userdata, msg) -> None:  # noqa: ANN001
-        try:
-            payload = json.loads(msg.payload.decode("utf-8", "ignore"))
-        except ValueError:
-            return
-        self._on_message(payload)
+        payload = decode_payload(msg.payload)
+        if payload is not None:
+            self._on_message(payload)
 
     def _publish(self, msg_type: str, msg: str) -> None:
-        topic = f"light/{self._serial}/mob"
-        self._client.publish(topic, json.dumps({"type": msg_type, "msg": msg}))
+        self._client.publish(command_topic(KIND_LIGHT, self._serial), json.dumps({"type": msg_type, "msg": msg}))
 
     def request_state(self) -> None:
         self._publish("readconfig", "read=config")
@@ -117,8 +118,7 @@ class AipaiMqttClient:
             "moonEnd": round(float(end_hhmm), 2),
             "moonRun": 1 if run else 0,
         }
-        topic = f"light/{self._serial}/mob"
-        self._client.publish(topic, json.dumps(payload))
+        self._client.publish(command_topic(KIND_LIGHT, self._serial), json.dumps(payload))
 
     def restart(self) -> None:
         self._publish("noderestart", "node=restart")

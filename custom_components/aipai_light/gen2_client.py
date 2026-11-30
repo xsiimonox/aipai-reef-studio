@@ -19,9 +19,7 @@ import secrets
 from collections.abc import Callable
 from typing import Any
 
-import paho.mqtt.client as mqtt
-
-from .const import MQTT_HOST, MQTT_PASSWORD, MQTT_PORT, MQTT_USERNAME, MQTT_WS_PATH
+from .doseen_mqtt import BROKER_HOST, BROKER_PORT_WEBSOCKET, create_client, decode_payload, is_success
 
 _LOGGER = logging.getLogger(__name__)
 
@@ -41,23 +39,21 @@ class AipaiGen2Client:
         self._pub_topic = f"dev/{serial}"
         self._sub_topic = f"mob/{self._app_id}"
 
-        self._client = mqtt.Client(client_id=f"m-{self._app_id}", transport="websockets")
-        self._client.ws_set_options(path=MQTT_WS_PATH)
-        self._client.username_pw_set(MQTT_USERNAME, MQTT_PASSWORD)
+        self._client = create_client(f"m-{self._app_id}", websocket=True)
         self._client.on_connect = self._handle_connect
         self._client.on_disconnect = self._handle_disconnect
         self._client.on_message = self._handle_message
 
     def connect(self) -> None:
-        self._client.connect(MQTT_HOST, MQTT_PORT, keepalive=60)
+        self._client.connect(BROKER_HOST, BROKER_PORT_WEBSOCKET, keepalive=60)
         self._client.loop_start()
 
     def disconnect(self) -> None:
         self._client.loop_stop()
         self._client.disconnect()
 
-    def _handle_connect(self, client, userdata, flags, rc) -> None:  # noqa: ANN001
-        connected = rc == 0
+    def _handle_connect(self, client, userdata, flags, rc, properties=None) -> None:  # noqa: ANN001
+        connected = is_success(rc)
         if connected:
             client.subscribe(self._sub_topic)
         else:
@@ -65,16 +61,14 @@ class AipaiGen2Client:
         if self._on_connection_change:
             self._on_connection_change(connected)
 
-    def _handle_disconnect(self, client, userdata, rc) -> None:  # noqa: ANN001
+    def _handle_disconnect(self, client, userdata, flags, rc, properties=None) -> None:  # noqa: ANN001
         if self._on_connection_change:
             self._on_connection_change(False)
 
     def _handle_message(self, client, userdata, msg) -> None:  # noqa: ANN001
-        try:
-            payload = json.loads(msg.payload.decode("utf-8", "ignore"))
-        except ValueError:
-            return
-        self._on_message(payload)
+        payload = decode_payload(msg.payload)
+        if payload is not None:
+            self._on_message(payload)
 
     def send(self, command: dict[str, Any]) -> None:
         """Publish a command dict to the device (clientId injected)."""

@@ -1,5 +1,9 @@
 # Changelog
 
+## [Unreleased]
+
+- Cloud-MQTT nutzt das gemeinsame Modul `doseen_mqtt.py` (identisch mit der Nachfüllanlage) und die paho-mqtt-Callback-API v2. Die veraltete API v1 hätte mit paho-mqtt 3 nicht mehr funktioniert. Verhalten unverändert.
+
 ## [0.29.0] - 2026-11-28
 
 - Gemeinsame Aquarium-Designsprache 0.2.0: Türkis, einheitliche Karten, Typografie, Bedienelemente und Tastaturfokus.

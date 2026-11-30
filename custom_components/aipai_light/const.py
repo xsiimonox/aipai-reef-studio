@@ -48,11 +48,7 @@ DEFAULT_ACCLIM_WEEKS = 4
 DEVICE_TYPE_LIGHT = "light"
 DEVICE_TYPE_REEF_BRIDGE = "reef_bridge"
 
-MQTT_HOST = "mqtt.doseen.com"
-MQTT_PORT = 8083
-MQTT_WS_PATH = "/mqtt"
-MQTT_USERNAME = "aplus"
-MQTT_PASSWORD = "19491001"
+# Cloud broker details live in doseen_mqtt.py (shared with the ATO integration).
 
 # Positional per-channel command codes (channel 1..8). A model with N roads
 # uses ROAD_CODES[:N].
