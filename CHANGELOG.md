@@ -1,5 +1,11 @@
 # Changelog
 
+## [0.30.1] - 2026-11-30
+
+### Added
+
+- Während einer Akklimatisierung zeigt der Tagesverlauf zusätzlich die tatsächlich an der Lampe laufende, skalierte Kurve (durchgezogen) mit Markierung des aktuellen Pegels; das Programm mit 100 % bleibt gestrichelt sichtbar. „Geplante Kanalwerte“ und „Uhrzeit am Licht ansehen“ verwenden ebenfalls den akklimatisierten Wert.
+
 ## [0.30.0] - 2026-11-30
 
 ### Added
